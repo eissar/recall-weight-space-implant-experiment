@@ -31,3 +31,8 @@ A 4k-token prompt + short answer takes ~2s, so a 10-minute (600s) budget fits ~2
 ## TODO: Qwenputer Read Path
 - Trigger `QueryKCache` on reserved `<query>...</query>` delimiter tokens (instead of `i == 0` / `=`).
 - Wire top-$k$ retrieved token spans back into the active generation stream (and benchmark against `-updates 3`, RULER, and BABILong).
+
+## Dev loop (order-bias implant)
+`./qwenputer-recall -ctxs 1024 -kvs 32,64 -updates 2 -samples 4 -queries 8 [-history]` (~32s, no `-oracle`).
+Baseline: latest 41/64 (64.1%), history 16/64 (25.0%). Borderline result → raise `-samples`, not `-queries`. Confirm at 4096 at the end.
+Oracle (d3d127d): all 3 bindings in some head's top-6 in 64/64 probes. Targets: a1.h5, a0.h13 (first-leaning); a2.h10, a5.h4 (latest-leaning); a3.h13 at `=`.
