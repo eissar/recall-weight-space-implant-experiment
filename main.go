@@ -91,7 +91,7 @@ func main() {
 					check(fmt.Errorf("prompt of %d tokens does not fit in -ctx %d", len(ids), *ctx))
 				}
 				toks += len(ids)
-				answer := generate(m, ids, width, logits)
+				answer := generate(m, ids, width, logits, max(maxAnswer, nq*10+16))
 				got := parseAnswer(answer)
 				for _, i := range asked {
 					total++
@@ -192,7 +192,7 @@ func buildPrompt(m *engine.Model, pairs []pair, asked []int, target int) ([]int3
 }
 
 // generate prefills the prompt from a fresh cache and decodes greedily.
-func generate(m *engine.Model, ids []int32, width int, logits []float32) string {
+func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen int) string {
 	f := m.Forward
 	f.Reset()
 	var hidden []float32
@@ -203,7 +203,7 @@ func generate(m *engine.Model, ids []int32, width int, logits []float32) string 
 	}
 	var out strings.Builder
 	pos := len(ids)
-	for i := 0; i < maxAnswer; i++ {
+	for i := 0; i < maxGen; i++ {
 		f.Logits(hidden, logits)
 		id := argmax(logits)
 		if m.Vocab.IsEOG(id) {
