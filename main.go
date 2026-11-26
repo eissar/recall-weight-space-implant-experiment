@@ -41,13 +41,12 @@ func main() {
 	model := flag.String("model", "models/Qwen3.5-9B-Q4_0.gguf", "path to GGUF model")
 	ctx := flag.Int("ctx", 8192, "model context positions")
 	vulkan := flag.Bool("vulkan", true, "run on a Vulkan device")
-	ctxs := flag.String("ctxs", "128,256,512", "target prompt lengths in tokens")
+	ctxs := flag.String("ctxs", "1024", "target prompt lengths in tokens")
 	kvs := flag.String("kvs", "4,8,16", "number of key-value pairs")
 	queries := flag.Int("queries", 4, "queries per prompt")
 	updates := flag.Int("updates", 0, "number of times each key is overwritten")
 	history := flag.Bool("history", false, "when -updates > 0, ask for the FIRST value instead of the latest")
-	recallK := flag.Int("recallk", 0, "if > 0, measure QueryKCache(-1, nPos, K) recall@K on first decode step")
-	samples := flag.Int("samples", 1, "samples per cell")
+	samples := flag.Int("samples", 4, "samples per cell")
 	verbose := flag.Bool("v", false, "verbose output")
 	flag.Parse()
 
@@ -105,10 +104,7 @@ func main() {
 					check(fmt.Errorf("prompt of %d tokens does not fit in -ctx %d", len(ids), *ctx))
 				}
 				toks += len(ids)
-				answer, rHits, rTot := generate(m, ids, width, logits, max(maxAnswer, nq*10+16), *recallK, pairs, asked)
-				if *recallK > 0 {
-					fmt.Printf("  [recall@%d blk=-1] hits=%d/%d\n", *recallK, rHits, rTot)
-				}
+				answer := generate(m, ids, width, logits, max(maxAnswer, nq*10+16))
 				got := parseAnswer(answer)
 				for _, i := range asked {
 					total++
@@ -209,7 +205,7 @@ func buildPrompt(m *engine.Model, records, pairs []pair, asked []int, target int
 }
 
 // generate prefills the prompt from a fresh cache and decodes greedily.
-func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen, recallK int, pairs []pair, asked []int) (string, int, int) {
+func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen int) string {
 	f := m.Forward
 	f.Reset()
 	var hidden []float32
@@ -220,50 +216,17 @@ func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen,
 	}
 	var out strings.Builder
 	pos := len(ids)
-	rHits, rTot := 0, 0
 	for i := 0; i < maxGen; i++ {
 		f.Logits(hidden, logits)
 		id := argmax(logits)
 		if m.Vocab.IsEOG(id) {
 			break
 		}
-		piece := m.Vocab.Piece(id, false)
-		out.WriteString(piece)
+		out.WriteString(m.Vocab.Piece(id, false))
 		hidden = f.ForwardBatch([]int32{id}, pos)[0]
-		if recallK > 0 && strings.Contains(piece, "=") {
-			if qk, ok := any(f).(interface {
-				QueryKCache(blockIdx, nPos, topK int) ([]int, []float32, error)
-			}); ok {
-				if idxs, _, err := qk.QueryKCache(-1, len(ids), recallK); err == nil {
-					rTot++
-					cur := out.String()
-					hit := false
-					for _, p := range idxs {
-						lo, hi := max(0, p-6), min(len(ids), p+8)
-						var snip strings.Builder
-						for _, tid := range ids[lo:hi] {
-							snip.WriteString(m.Vocab.Piece(tid, false))
-						}
-						s := snip.String()
-						for _, qi := range asked {
-							if strings.HasSuffix(cur, pairs[qi].key+"=") && strings.Contains(s, pairs[qi].key) && strings.Contains(s, pairs[qi].value) {
-								hit = true
-								break
-							}
-						}
-						if hit {
-							break
-						}
-					}
-					if hit {
-						rHits++
-					}
-				}
-			}
-		}
 		pos++
 	}
-	return out.String(), rHits, rTot
+	return out.String()
 }
 
 func argmax(x []float32) int32 {
