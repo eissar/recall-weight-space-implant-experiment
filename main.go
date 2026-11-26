@@ -66,6 +66,9 @@ func main() {
 	if blocks {
 		width = deviceWidth
 	}
+	if w, err := strconv.Atoi(os.Getenv("QR_WIDTH")); err == nil && w > 0 {
+		width = w
+	}
 	fmt.Fprintf(os.Stderr, "%s: %s, %d blocks, vulkan head=%v blocks=%v, loaded in %s\n",
 		*model, m.Name, m.Blocks, head, blocks, time.Since(start).Round(time.Millisecond))
 
