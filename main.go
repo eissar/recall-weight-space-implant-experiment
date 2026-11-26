@@ -101,7 +101,13 @@ func main() {
 					}
 				}
 				asked := rng.Perm(k)[:nq]
-				ids, err := buildPrompt(m, records, pairs, asked, c)
+				ask := "its value"
+				if *updates > 0 && *history {
+					ask = "its original value (the first one recorded)"
+				} else if *updates > 0 {
+					ask = "its current value (the most recent one recorded)"
+				}
+				ids, err := buildPrompt(m, records, pairs, asked, c, ask)
 				check(err)
 				if len(ids)+maxAnswer >= *ctx {
 					check(fmt.Errorf("prompt of %d tokens does not fit in -ctx %d", len(ids), *ctx))
@@ -167,7 +173,7 @@ func makePairs(rng *rand.Rand, k int) []pair {
 
 // buildPrompt interleaves pairs with filler until the rendered prompt reaches
 // roughly target tokens, then renders it through the model's chat template.
-func buildPrompt(m *engine.Model, records, pairs []pair, asked []int, target int) ([]int32, error) {
+func buildPrompt(m *engine.Model, records, pairs []pair, asked []int, target int, ask string) ([]int32, error) {
 	var qs strings.Builder
 	for _, i := range asked {
 		fmt.Fprintf(&qs, "%s\n", pairs[i].key)
@@ -190,7 +196,7 @@ func buildPrompt(m *engine.Model, records, pairs []pair, asked []int, target int
 				fmt.Fprintf(&body, "\nRecord: key %s has value %s.\n", records[i].key, records[i].value)
 			}
 		}
-		fmt.Fprintf(&body, "\n\nFor each of the following keys, give its value. Answer only with lines of the form KEY=VALUE, one per key, nothing else.\n%s", qs.String())
+		fmt.Fprintf(&body, "\n\nFor each of the following keys, give %s. Answer only with lines of the form KEY=VALUE, one per key, nothing else.\n%s", ask, qs.String())
 		text, err := m.Template.Render([]chat.Message{{Role: "user", Content: body.String()}},
 			chat.Options{AddGenerationPrompt: true, EnableThinking: false})
 		if err != nil {
