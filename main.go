@@ -44,6 +44,7 @@ func main() {
 	ctxs := flag.String("ctxs", "128,256,512", "target prompt lengths in tokens")
 	kvs := flag.String("kvs", "4,8,16", "number of key-value pairs")
 	queries := flag.Int("queries", 4, "queries per prompt")
+	updates := flag.Int("updates", 0, "number of times each key is overwritten")
 	samples := flag.Int("samples", 1, "samples per cell")
 	verbose := flag.Bool("v", false, "verbose output")
 	flag.Parse()
@@ -84,8 +85,17 @@ func main() {
 			t0 := time.Now()
 			for s := 0; s < *samples; s++ {
 				pairs := makePairs(rng, k)
+				records := make([]pair, 0, k*(1+*updates))
+				records = append(records, pairs...)
+				for u := 0; u < *updates; u++ {
+					for i := range pairs {
+						v := fmt.Sprintf("%04d", rng.IntN(10000))
+						pairs[i].value = v
+						records = append(records, pair{key: pairs[i].key, value: v})
+					}
+				}
 				asked := rng.Perm(k)[:nq]
-				ids, err := buildPrompt(m, pairs, asked, c)
+				ids, err := buildPrompt(m, records, pairs, asked, c)
 				check(err)
 				if len(ids)+maxAnswer >= *ctx {
 					check(fmt.Errorf("prompt of %d tokens does not fit in -ctx %d", len(ids), *ctx))
@@ -141,7 +151,7 @@ func makePairs(rng *rand.Rand, k int) []pair {
 
 // buildPrompt interleaves pairs with filler until the rendered prompt reaches
 // roughly target tokens, then renders it through the model's chat template.
-func buildPrompt(m *engine.Model, pairs []pair, asked []int, target int) ([]int32, error) {
+func buildPrompt(m *engine.Model, records, pairs []pair, asked []int, target int) ([]int32, error) {
 	var qs strings.Builder
 	for _, i := range asked {
 		fmt.Fprintf(&qs, "%s\n", pairs[i].key)
@@ -151,17 +161,17 @@ func buildPrompt(m *engine.Model, pairs []pair, asked []int, target int) ([]int3
 		r := rand.New(rand.NewPCG(uint64(nFill), 1))
 		var body strings.Builder
 		body.WriteString("Below is a document containing key-value records mixed with unrelated text. Memorize every record.\n\n")
-		per := make([]int, len(pairs)+1)
+		per := make([]int, len(records)+1)
 		for i := 0; i < nFill; i++ {
 			per[r.IntN(len(per))]++
 		}
-		for i := 0; i <= len(pairs); i++ {
+		for i := 0; i <= len(records); i++ {
 			for j := 0; j < per[i]; j++ {
 				body.WriteString(fillers[r.IntN(len(fillers))])
 				body.WriteByte(' ')
 			}
-			if i < len(pairs) {
-				fmt.Fprintf(&body, "\nRecord: key %s has value %s.\n", pairs[i].key, pairs[i].value)
+			if i < len(records) {
+				fmt.Fprintf(&body, "\nRecord: key %s has value %s.\n", records[i].key, records[i].value)
 			}
 		}
 		fmt.Fprintf(&body, "\n\nFor each of the following keys, give its value. Answer only with lines of the form KEY=VALUE, one per key, nothing else.\n%s", qs.String())
