@@ -45,6 +45,7 @@ func main() {
 	kvs := flag.String("kvs", "4,8,16", "number of key-value pairs")
 	queries := flag.Int("queries", 4, "queries per prompt")
 	updates := flag.Int("updates", 0, "number of times each key is overwritten")
+	probe := flag.Bool("probe", false, "probe kCache top-8 positions on first decode step")
 	samples := flag.Int("samples", 1, "samples per cell")
 	verbose := flag.Bool("v", false, "verbose output")
 	flag.Parse()
@@ -101,7 +102,7 @@ func main() {
 					check(fmt.Errorf("prompt of %d tokens does not fit in -ctx %d", len(ids), *ctx))
 				}
 				toks += len(ids)
-				answer := generate(m, ids, width, logits, max(maxAnswer, nq*10+16))
+				answer := generate(m, ids, width, logits, max(maxAnswer, nq*10+16), *probe)
 				got := parseAnswer(answer)
 				for _, i := range asked {
 					total++
@@ -202,7 +203,7 @@ func buildPrompt(m *engine.Model, records, pairs []pair, asked []int, target int
 }
 
 // generate prefills the prompt from a fresh cache and decodes greedily.
-func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen int) string {
+func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen int, probe bool) string {
 	f := m.Forward
 	f.Reset()
 	var hidden []float32
@@ -221,6 +222,27 @@ func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen 
 		}
 		out.WriteString(m.Vocab.Piece(id, false))
 		hidden = f.ForwardBatch([]int32{id}, pos)[0]
+		if probe && i == 0 {
+			if qk, ok := any(f).(interface {
+				QueryKCache(blockIdx, nPos, topK int) ([]int, []float32, error)
+			}); ok {
+				idxs, scores, err := qk.QueryKCache(31, len(ids), 8)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "probe: %v\n", err)
+				} else {
+					fmt.Printf("  kCache top-8 (blk 31, nPos=%d):\n", len(ids))
+					for r, p := range idxs {
+						lo := max(0, p-4)
+						hi := min(len(ids), p+6)
+						var snip strings.Builder
+						for _, tid := range ids[lo:hi] {
+							snip.WriteString(m.Vocab.Piece(tid, false))
+						}
+						fmt.Printf("    #%d pos=%d score=%.3f ctx=%q\n", r+1, p, scores[r], strings.ReplaceAll(snip.String(), "\n", "\\n"))
+					}
+				}
+			}
+		}
 		pos++
 	}
 	return out.String()

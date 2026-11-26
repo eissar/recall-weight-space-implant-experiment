@@ -27,3 +27,7 @@ A 4k-token prompt + short answer takes ~2s, so a 10-minute (600s) budget fits ~2
 - **Sweep:** 20 samples × 3 tasks × 3 context lengths (1k, 4k, 8k) = 180 runs.
 - **Scoring:** Exact match.
 - **Estimated time:** ~3–4 minutes.
+
+## TODO: Qwenputer Read Path
+- Trigger `QueryKCache` on reserved `<query>...</query>` delimiter tokens (instead of `i == 0` / `=`).
+- Wire top-$k$ retrieved token spans back into the active generation stream (and benchmark against `-updates 3`, RULER, and BABILong).
