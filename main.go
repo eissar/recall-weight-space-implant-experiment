@@ -48,6 +48,7 @@ func main() {
 	history := flag.Bool("history", false, "when -updates > 0, ask for the FIRST value instead of the latest")
 	samples := flag.Int("samples", 4, "samples per cell")
 	verbose := flag.Bool("v", false, "verbose output")
+	oracleK := flag.Int("oracle", 0, "spike: per-head top-K coverage of every binding of each asked key")
 	flag.Parse()
 
 	ctxList, err := ints(*ctxs)
@@ -79,6 +80,8 @@ func main() {
 
 	fmt.Printf("%-6s %-5s %-8s %-8s %-9s %-9s\n", "ctx", "kvs", "correct", "acc", "tokens", "time")
 	totalOK, totalQ := 0, 0
+	var orcAll []*oracle
+	defer func() { reportOracle(orcAll, *oracleK) }()
 	for _, c := range ctxList {
 		for _, k := range kvList {
 			nq := min(*queries, k)
@@ -104,8 +107,18 @@ func main() {
 					check(fmt.Errorf("prompt of %d tokens does not fit in -ctx %d", len(ids), *ctx))
 				}
 				toks += len(ids)
-				answer := generate(m, ids, width, logits, max(maxAnswer, nq*10+16))
+				var orc *oracle
+				if *oracleK > 0 {
+					orc = newOracle(m, ids, records, pairs, asked, *oracleK)
+				}
+				answer := generate(m, ids, width, logits, max(maxAnswer, nq*10+16), orc)
 				got := parseAnswer(answer)
+				if orc != nil {
+					for _, i := range asked {
+						orc.hit[pairs[i].key] = got[pairs[i].key] == pairs[i].value
+					}
+					orcAll = append(orcAll, orc)
+				}
 				for _, i := range asked {
 					total++
 					hit := got[pairs[i].key] == pairs[i].value
@@ -205,7 +218,7 @@ func buildPrompt(m *engine.Model, records, pairs []pair, asked []int, target int
 }
 
 // generate prefills the prompt from a fresh cache and decodes greedily.
-func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen int) string {
+func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen int, orc *oracle) string {
 	f := m.Forward
 	f.Reset()
 	var hidden []float32
@@ -224,6 +237,9 @@ func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen 
 		}
 		out.WriteString(m.Vocab.Piece(id, false))
 		hidden = f.ForwardBatch([]int32{id}, pos)[0]
+		if orc != nil {
+			orc.observe(f, out.String())
+		}
 		pos++
 	}
 	return out.String()
