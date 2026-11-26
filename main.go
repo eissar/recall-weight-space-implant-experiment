@@ -45,6 +45,7 @@ func main() {
 	kvs := flag.String("kvs", "4,8,16", "number of key-value pairs")
 	queries := flag.Int("queries", 4, "queries per prompt")
 	updates := flag.Int("updates", 0, "number of times each key is overwritten")
+	history := flag.Bool("history", false, "when -updates > 0, ask for the FIRST value instead of the latest")
 	samples := flag.Int("samples", 1, "samples per cell")
 	verbose := flag.Bool("v", false, "verbose output")
 	flag.Parse()
@@ -90,7 +91,9 @@ func main() {
 				for u := 0; u < *updates; u++ {
 					for i := range pairs {
 						v := fmt.Sprintf("%04d", rng.IntN(10000))
-						pairs[i].value = v
+						if !*history {
+							pairs[i].value = v
+						}
 						records = append(records, pair{key: pairs[i].key, value: v})
 					}
 				}
