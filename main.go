@@ -46,6 +46,7 @@ func main() {
 	queries := flag.Int("queries", 4, "queries per prompt")
 	updates := flag.Int("updates", 0, "number of times each key is overwritten")
 	history := flag.Bool("history", false, "when -updates > 0, ask for the FIRST value instead of the latest")
+	recallK := flag.Int("recallk", 0, "if > 0, measure QueryKCache(-1, nPos, K) recall@K on first decode step")
 	samples := flag.Int("samples", 1, "samples per cell")
 	verbose := flag.Bool("v", false, "verbose output")
 	flag.Parse()
@@ -105,6 +106,40 @@ func main() {
 				}
 				toks += len(ids)
 				answer := generate(m, ids, width, logits, max(maxAnswer, nq*10+16))
+				if *recallK > 0 {
+					if qk, ok := any(m.Forward).(interface {
+						QueryKCache(blockIdx, nPos, topK int) ([]int, []float32, error)
+					}); ok {
+						idxs, _, err := qk.QueryKCache(-1, len(ids), *recallK)
+						if err == nil {
+							var promptText strings.Builder
+							for _, tid := range ids {
+								promptText.WriteString(m.Vocab.Piece(tid, false))
+							}
+							pt := promptText.String()
+							hit := 0
+							for _, p := range idxs {
+								lo, hi := max(0, p-6), min(len(ids), p+8)
+								var snip strings.Builder
+								for _, tid := range ids[lo:hi] {
+									snip.WriteString(m.Vocab.Piece(tid, false))
+								}
+								s := snip.String()
+								for _, qi := range asked {
+									if strings.Contains(s, pairs[qi].key) && strings.Contains(s, pairs[qi].value) {
+										hit = 1
+										break
+									}
+								}
+								if hit == 1 {
+									break
+								}
+							}
+							_ = pt
+							fmt.Printf("  [recall@%d blk=-1] hit=%d/1 top1_pos=%d\n", *recallK, hit, idxs[0])
+						}
+					}
+				}
 				got := parseAnswer(answer)
 				for _, i := range asked {
 					total++
