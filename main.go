@@ -45,9 +45,6 @@ func main() {
 	kvs := flag.String("kvs", "4,8,16", "number of key-value pairs")
 	queries := flag.Int("queries", 4, "queries per prompt")
 	updates := flag.Int("updates", 0, "number of times each key is overwritten")
-	probe := flag.Bool("probe", false, "probe kCache top-8 positions on first decode step")
-	qwenputer := flag.Bool("qwenputer", true, "enable <query>...</query> kCache retrieval and span injection")
-	fewshot := flag.Bool("fewshot", true, "include 1-shot <query>KEY</query> example in prompt")
 	samples := flag.Int("samples", 1, "samples per cell")
 	verbose := flag.Bool("v", false, "verbose output")
 	flag.Parse()
@@ -98,13 +95,13 @@ func main() {
 					}
 				}
 				asked := rng.Perm(k)[:nq]
-				ids, err := buildPrompt(m, records, pairs, asked, c, *fewshot)
+				ids, err := buildPrompt(m, records, pairs, asked, c)
 				check(err)
 				if len(ids)+maxAnswer >= *ctx {
 					check(fmt.Errorf("prompt of %d tokens does not fit in -ctx %d", len(ids), *ctx))
 				}
 				toks += len(ids)
-				answer := generate(m, ids, width, logits, max(maxAnswer, nq*10+16), *probe, *qwenputer)
+				answer := generate(m, ids, width, logits, max(maxAnswer, nq*10+16))
 				got := parseAnswer(answer)
 				for _, i := range asked {
 					total++
@@ -154,7 +151,7 @@ func makePairs(rng *rand.Rand, k int) []pair {
 
 // buildPrompt interleaves pairs with filler until the rendered prompt reaches
 // roughly target tokens, then renders it through the model's chat template.
-func buildPrompt(m *engine.Model, records, pairs []pair, asked []int, target int, fewshot bool) ([]int32, error) {
+func buildPrompt(m *engine.Model, records, pairs []pair, asked []int, target int) ([]int32, error) {
 	var qs strings.Builder
 	for _, i := range asked {
 		fmt.Fprintf(&qs, "%s\n", pairs[i].key)
@@ -177,11 +174,7 @@ func buildPrompt(m *engine.Model, records, pairs []pair, asked []int, target int
 				fmt.Fprintf(&body, "\nRecord: key %s has value %s.\n", records[i].key, records[i].value)
 			}
 		}
-		if fewshot {
-			fmt.Fprintf(&body, "\n\nFor each of the following keys, first emit <query>KEY</query> to look it up. After <result>...</result> appears, give the latest value on the next line as KEY=VALUE.\nExample:\n<query>ABCD</query>\n<result>Record: key ABCD has value 1234.</result>\nABCD=1234\n\nKeys:\n%s", qs.String())
-		} else {
-			fmt.Fprintf(&body, "\n\nFor each of the following keys, give its value. Answer only with lines of the form KEY=VALUE, one per key, nothing else.\n%s", qs.String())
-		}
+		fmt.Fprintf(&body, "\n\nFor each of the following keys, give its value. Answer only with lines of the form KEY=VALUE, one per key, nothing else.\n%s", qs.String())
 		text, err := m.Template.Render([]chat.Message{{Role: "user", Content: body.String()}},
 			chat.Options{AddGenerationPrompt: true, EnableThinking: false})
 		if err != nil {
@@ -209,7 +202,7 @@ func buildPrompt(m *engine.Model, records, pairs []pair, asked []int, target int
 }
 
 // generate prefills the prompt from a fresh cache and decodes greedily.
-func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen int, probe, qwenputer bool) string {
+func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen int) string {
 	f := m.Forward
 	f.Reset()
 	var hidden []float32
@@ -228,72 +221,7 @@ func generate(m *engine.Model, ids []int32, width int, logits []float32, maxGen 
 		}
 		out.WriteString(m.Vocab.Piece(id, false))
 		hidden = f.ForwardBatch([]int32{id}, pos)[0]
-		if probe && i == 0 {
-			if qk, ok := any(f).(interface {
-				QueryKCache(blockIdx, nPos, topK int) ([]int, []float32, error)
-			}); ok {
-				idxs, scores, err := qk.QueryKCache(31, len(ids), 8)
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "probe: %v\n", err)
-				} else {
-					fmt.Printf("  kCache top-8 (blk 31, nPos=%d):\n", len(ids))
-					for r, p := range idxs {
-						lo := max(0, p-4)
-						hi := min(len(ids), p+6)
-						var snip strings.Builder
-						for _, tid := range ids[lo:hi] {
-							snip.WriteString(m.Vocab.Piece(tid, false))
-						}
-						fmt.Printf("    #%d pos=%d score=%.3f ctx=%q\n", r+1, p, scores[r], strings.ReplaceAll(snip.String(), "\n", "\\n"))
-					}
-				}
-			}
-		}
 		pos++
-		if qwenputer && strings.HasSuffix(out.String(), "</query>") {
-			if qk, ok := any(f).(interface {
-				QueryKCache(blockIdx, nPos, topK int) ([]int, []float32, error)
-			}); ok {
-				if probe {
-					for _, blk := range []int{3, 7, 11, 15, 19, 23, 27, 31} {
-						idxs, scores, err := qk.QueryKCache(blk, len(ids), 3)
-						if err == nil {
-							fmt.Printf("  blk %2d top-3:", blk)
-							for r, p := range idxs {
-								lo, hi := max(0, p-2), min(len(ids), p+6)
-								var snip strings.Builder
-								for _, tid := range ids[lo:hi] {
-									snip.WriteString(m.Vocab.Piece(tid, false))
-								}
-								fmt.Printf(" [%d:%.1f %q]", p, scores[r], strings.ReplaceAll(snip.String(), "\n", "\\n"))
-							}
-							fmt.Println()
-						}
-					}
-					probe = false
-				}
-				idxs, _, err := qk.QueryKCache(23, len(ids), 2)
-				if err == nil && len(idxs) > 0 {
-					var inj []int32
-					for _, p := range idxs {
-						lo := max(0, p-6)
-						hi := min(len(ids), p+10)
-						inj = append(inj, ids[lo:hi]...)
-					}
-					if len(inj) > 0 {
-						openToks := m.Vocab.Encode("\n<result>", false, false)
-						closeToks := m.Vocab.Encode("</result>\n", false, false)
-						wrapped := make([]int32, 0, len(openToks)+len(inj)+len(closeToks))
-						wrapped = append(wrapped, openToks...)
-						wrapped = append(wrapped, inj...)
-						wrapped = append(wrapped, closeToks...)
-						states := f.ForwardBatch(wrapped, pos)
-						hidden = states[len(states)-1]
-						pos += len(wrapped)
-					}
-				}
-			}
-		}
 	}
 	return out.String()
 }
@@ -315,9 +243,6 @@ func parseAnswer(s string) map[string]string {
 	}
 	out := map[string]string{}
 	for _, line := range strings.Split(s, "\n") {
-		if idx := strings.LastIndex(line, "</query>"); idx >= 0 {
-			line = line[idx+len("</query>"):]
-		}
 		line = strings.Trim(strings.TrimSpace(line), "*`-")
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
