@@ -14,4 +14,4 @@ require (
 	golang.org/x/image v0.28.0 // indirect
 )
 
-replace github.com/ThiraSoft/golem => ../3d/golem
+replace github.com/ThiraSoft/golem => github.com/eissar/golem v0.0.0-20261126063559-54bf5f8ddf90

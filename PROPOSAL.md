@@ -1,12 +1,14 @@
-# qwenputer-recall: Order-Addressable Attention Implant
+# Recall Weight-Space Implant Experiment: Order-Addressable Attention Implant
+
+> **Status: proposal, not implemented.** This repository contains a Go MQAR benchmark and a diagnostic Golem attention-head oracle, not an attention implant, custom implant shader, probe training, or RL training. Statements below about implant behavior describe the intended design, not current behavior. Separate Burn experiments are not integrated here.
 
 ## Starting point: the information is not lost
 
-Qwen3.5-9B's 8 GQA layers keep an exact, uncompressed KV cache of every token. The DeltaNet layers blend overwritten values, but the attention layers still hold every `(key, value_i)` binding at a distinct position. The failure is in **selection**: when a query matches 3 keys, softmax spreads mass across them, and the blurry DeltaNet residual tips the result. Overwritten-key accuracy is 62.5% (partly works) and history is 6.2% (the model has no "earliest" prior). That pattern points to a missing **temporal addressing primitive**, not missing storage.
+Qwen3.5-9B's 8 GQA layers retain KV entries for prior tokens. The working hypothesis is that the failure is in **selection**: attention spreads mass across matching bindings while the DeltaNet residual may favor a stale blend. The cache entries are latent token representations, not proven exact `(key, value_i)` bindings. An earlier baseline reported overwritten-key accuracy of 62.5% and history accuracy of 6.2%; its history question did not specify which value to return, so that figure is not directly comparable to the explicit-instruction baseline in `BENCHMARKS.md`. This pattern motivates investigating a missing **temporal addressing primitive**, rather than assuming missing storage.
 
 So the highest-leverage implant does not add memory. It adds one exact operation to existing attention: **"among the matching keys, pick by order (latest, first, or k-th)."**
 
-**Verify this before building.** Run an oracle test. On failing MQAR cases, check whether a GQA head's top-scoring positions include all 3 bindings for the queried key. If they do, this design is right. If the bindings are already smeared before the GQA layers, use the fallback writer described in the last section.
+**Oracle evidence:** In the recorded `-oracle 6` experiment (d3d127d), some GQA head's top-six positions covered all three binding spans in 64/64 probes; see `BENCHMARKS.md`. This supports investigating the design but does not establish that the heads recover values or that an implant will work. If further evidence shows bindings cannot be selected from existing attention, consider the fallback writer below.
 
 ---
 
@@ -45,9 +47,9 @@ When the implant fires, apply a WSM forget-mask-style latent write. Damp the Del
 ## 2. Dormancy (bit-for-bit)
 
 - The gate is hard: `g ∈ {0,1}` after thresholding with hysteresis.
-- When `g=0`, the Go engine **skips the augmented path entirely** and runs the stock Vulkan attention kernel. This is a branch, not a multiply-by-zero, so output is bitwise identical, including float rounding.
-- The augmented kernel is a separate shader variant: stock FlashAttention plus 2 dims plus the margin mask. It is dispatched only on fired tokens, typically just the answer position.
-- Cost when dormant is one dot product per token for the probe, or zero if you use the score-margin detector. That detector is computed inside the attention kernel, so it needs a small kernel change but no extra pass.
+- When `g=0`, the proposed Go implementation would **skip the augmented path entirely** and run the stock Vulkan attention kernel. A branch rather than a multiply-by-zero is intended to preserve bitwise identity, which must be tested.
+- The proposed augmented kernel would be a separate shader variant: stock attention plus 2 dims plus the margin mask, dispatched only on fired tokens, typically just the answer position.
+- Intended dormant cost is one dot product per token for the probe, or no extra pass with an in-kernel score-margin detector. Actual cost remains to be measured.
 - The position code `t_j` is computed from indices on the fly, so nothing new is stored in the KV cache.
 
 ---
@@ -69,7 +71,7 @@ When the implant fires, apply a WSM forget-mask-style latent write. Damp the Del
 
 ---
 
-## Fallback writer (if the oracle test fails)
+## Fallback writer (if further evidence requires it)
 
 If the GQA layers do not cleanly separate the bindings:
 

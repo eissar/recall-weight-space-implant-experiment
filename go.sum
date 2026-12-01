@@ -1,5 +1,7 @@
 github.com/ebitengine/purego v0.10.0 h1:QIw4xfpWT6GWTzaW5XEKy3HXoqrJGx1ijYHzTF0/ISU=
 github.com/ebitengine/purego v0.10.0/go.mod h1:iIjxzd6CiRiOG0UyXP+V1+jWqUXVjPKLAI0mRfJZTmQ=
+github.com/eissar/golem v0.0.0-20261126063559-54bf5f8ddf90 h1:tXN7Tap+DGbfMY+qgNz7cEbjQfdrpjmwPrMIpm0P7fw=
+github.com/eissar/golem v0.0.0-20261126063559-54bf5f8ddf90/go.mod h1:4Gc5RtJodYGrX1EGF0P3BgO99UQ4xmwLCc2Niwn+FwY=
 github.com/hajimehoshi/go-mp3 v0.3.4 h1:NUP7pBYH8OguP4diaTZ9wJbUbk3tC0KlfzsEpWmYj68=
 github.com/hajimehoshi/go-mp3 v0.3.4/go.mod h1:fRtZraRFcWb0pu7ok0LqyFhCUrPeMsGRSVop0eemFmo=
 github.com/hajimehoshi/oto/v2 v2.3.1/go.mod h1:seWLbgHH7AyUMYKfKYT9pg7PhUu9/SisyJvNTT+ASQo=
